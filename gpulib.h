@@ -1,12 +1,15 @@
 /* GPU-C graphics library.
- * The parser host supplies putpixel(), fill(), bitmap(), getpixel(),
- * setpixel(), line()/rect()/circle()/triangle() and the window/framebuffer.
- * GPU-C owns the drawing algorithms below; OS, presentation, and storage
- * remain host responsibilities. Include this header once and prepend
- * gpulib_str to the user's GPU-C source before parsing.
+ *
+ * Rendering algorithms live in GPU-C. The small host bridge is limited to
+ * framebuffer/bitmap storage, input, fonts and window presentation:
+ *   putpixel(), fill(), bitmap(), getpixel(), setpixel().
+ *
+ * The parser host must prepend gpulib_str to the user's source before
+ * parsing. `line`, `rect`, `circle` and `triangle` below are implemented as
+ * GPU-C functions; don't route those names to native shape rasterizers.
  */
 static const char *gpulib_str =
-"/* GPU-C framebuffer, shape and image-filter library */\n"
+"/* GPU-C framebuffer, shape, color and image-filter library */\n"
 "\n"
 "float gpulib_clamp(float x, float lo, float hi) {\n"
 "    if (x < lo) return lo;\n"
@@ -55,7 +58,7 @@ static const char *gpulib_str =
 "    return vec4(fg.rgb * t + bg.rgb * (1.0 - t), fg.a * t + bg.a * (1.0 - t));\n"
 "}\n"
 "\n"
-"/* Pixel-level framebuffer drawing. putpixel is the low-level host bridge. */\n"
+"/* Pixel-level host bridge; geometry and pixel traversal are GPU-C. */\n"
 "void gpulib_fb_clear(vec4 color) { fill(color); }\n"
 "void gpulib_fb_pixel(float x, float y, vec4 color) { putpixel(x, y, color); }\n"
 "void gpulib_fb_blend(float x, float y, vec4 src, vec4 dst, float alpha) {\n"
@@ -114,6 +117,31 @@ static const char *gpulib_str =
 "                (e1 <= 0.0 && e2 <= 0.0 && e3 <= 0.0)) putpixel(x, y, color);\n"
 "        }\n"
 "}\n"
+"void gpulib_fb_triangle_outline(vec2 a, vec2 b, vec2 c,\n"
+"                               float thickness, vec4 color) {\n"
+"    gpulib_fb_line(a.x, a.y, b.x, b.y, color, thickness);\n"
+"    gpulib_fb_line(b.x, b.y, c.x, c.y, color, thickness);\n"
+"    gpulib_fb_line(c.x, c.y, a.x, a.y, color, thickness);\n"
+"}\n"
+"\n"
+"/* The public shape API is GPU-C code, not a native host rasterizer. */\n"
+"void line(float x1, float y1, float x2, float y2, vec4 color) {\n"
+"    gpulib_fb_line(x1, y1, x2, y2, color, 1.0);\n"
+"}\n"
+"void line(float x1, float y1, float x2, float y2, vec4 color,\n"
+"          float outlineSize, vec4 outlineColor) {\n"
+"    if (outlineSize > 0.0) gpulib_fb_line(x1, y1, x2, y2, outlineColor, outlineSize);\n"
+"    gpulib_fb_line(x1, y1, x2, y2, color, 1.0);\n"
+"}\n"
+"void rect(float x, float y, float w, float h, vec4 color) {\n"
+"    gpulib_fb_rect(x, y, w, h, color);\n"
+"}\n"
+"void circle(float cx, float cy, float radius, vec4 color) {\n"
+"    gpulib_fb_circle(cx, cy, radius, color);\n"
+"}\n"
+"void triangle(vec2 a, vec2 b, vec2 c, vec4 color) {\n"
+"    gpulib_fb_triangle(a, b, c, color);\n"
+"}\n"
 "\n"
 "/* Filters read an immutable source bitmap and draw to the framebuffer.\n"
 " * Pass a bitmap snapshot as src; source and destination must not alias. */\n"
@@ -166,10 +194,13 @@ static const char *gpulib_str =
 "        }\n"
 "}\n"
 "\n"
-"/* Convenience wrappers for host-provided builtins. */\n"
-"void gpulib_fill(vec4 color) { gpulib_fb_clear(color); }\n"
-"void gpulib_filter_sobel_host() { sobel(); }\n"
-"void gpulib_filter_gauss_host() { gauss(1.0); }\n"
-"void gpulib_filter_hadamard_host() { hadamard(); }\n"
-"void gpulib_filter_ghost_host(float alpha) { ghost(alpha); }\n"
+"/* Storage, font parsing and OS presentation deliberately remain host I/O. */\n"
+"int gpulib_bitmap(float width, float height) { return bitmap(width, height); }\n"
+"vec4 gpulib_getpixel(int image, float x, float y) { return getpixel(image, x, y); }\n"
+"void gpulib_setpixel(int image, float x, float y, vec4 color) {\n"
+"    setpixel(image, x, y, color);\n"
+"}\n"
+"void gpulib_printxy(string font, float size, string text, float x, float y) {\n"
+"    printxy(font, size, text, x, y);\n"
+"}\n"
 "\n";
