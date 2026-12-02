@@ -1,0 +1,161 @@
+/* GPU-C framebuffer and raster drawing routines.
+ *
+ * The host still owns framebuffer allocation, window events and presentation.
+ * putpixel() and fill() are the only framebuffer-writing host bridges used
+ * here; rasterization itself is expressed in GPU-C.
+ * Coordinates use the host's framebuffer pixel coordinate system.
+ */
+
+float gc_fb_clamp(float value, float lo, float hi) {
+    if (value < lo) return lo;
+    if (value > hi) return hi;
+    return value;
+}
+
+float gc_fb_edge(vec2 a, vec2 b, vec2 p) {
+    vec2 ab = b - a;
+    vec2 ap = p - a;
+    return ab.x * ap.y - ab.y * ap.x;
+}
+
+vec4 gc_fb_color_lerp(vec4 from, vec4 to, float amount) {
+    float t = gc_fb_clamp(amount, 0.0, 1.0);
+    return from + (to - from) * t;
+}
+
+void gc_fb_clear(vec4 color) {
+    fill(color);
+}
+
+void gc_fb_pixel(float x, float y, vec4 color) {
+    putpixel(x, y, color);
+}
+
+void gc_fb_rect_fill(float x, float y, float w, float h,
+                     float framebufferWidth, float framebufferHeight,
+                     vec4 color) {
+    float x0 = gc_fb_clamp(x, 0.0, framebufferWidth);
+    float y0 = gc_fb_clamp(y, 0.0, framebufferHeight);
+    float x1 = gc_fb_clamp(x + w, 0.0, framebufferWidth);
+    float y1 = gc_fb_clamp(y + h, 0.0, framebufferHeight);
+    for (float py = y0; py < y1; py = py + 1.0) {
+        for (float px = x0; px < x1; px = px + 1.0) {
+            putpixel(px, py, color);
+        }
+    }
+}
+
+void gc_fb_rect_outline(float x, float y, float w, float h,
+                        float thickness, float framebufferWidth,
+                        float framebufferHeight, vec4 color) {
+    if (w <= 0.0 || h <= 0.0 || thickness <= 0.0) return;
+    float t = gc_fb_clamp(thickness, 0.0, min(w, h) * 0.5);
+    gc_fb_rect_fill(x, y, w, t, framebufferWidth, framebufferHeight, color);
+    gc_fb_rect_fill(x, y + h - t, w, t,
+                    framebufferWidth, framebufferHeight, color);
+    gc_fb_rect_fill(x, y + t, t, h - 2.0 * t,
+                    framebufferWidth, framebufferHeight, color);
+    gc_fb_rect_fill(x + w - t, y + t, t, h - 2.0 * t,
+                    framebufferWidth, framebufferHeight, color);
+}
+
+void gc_fb_line(float x0, float y0, float x1, float y1,
+                float thickness, vec4 color) {
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float steps = max(abs(dx), abs(dy));
+    float radius = max(0.0, thickness * 0.5);
+    if (steps < 1.0) steps = 1.0;
+    for (float i = 0.0; i <= steps; i = i + 1.0) {
+        float t = i / steps;
+        float px = x0 + dx * t;
+        float py = y0 + dy * t;
+        for (float oy = -radius; oy <= radius; oy = oy + 1.0) {
+            for (float ox = -radius; ox <= radius; ox = ox + 1.0) {
+                putpixel(px + ox, py + oy, color);
+            }
+        }
+    }
+}
+
+void gc_fb_circle_fill(float cx, float cy, float radius, vec4 color) {
+    if (radius <= 0.0) return;
+    float r2 = radius * radius;
+    for (float y = -radius; y <= radius; y = y + 1.0) {
+        for (float x = -radius; x <= radius; x = x + 1.0) {
+            if (x * x + y * y <= r2) {
+                putpixel(cx + x, cy + y, color);
+            }
+        }
+    }
+}
+
+void gc_fb_circle_outline(float cx, float cy, float radius,
+                          float thickness, vec4 color) {
+    if (radius <= 0.0 || thickness <= 0.0) return;
+    float inner = max(0.0, radius - thickness);
+    float outer2 = radius * radius;
+    float inner2 = inner * inner;
+    for (float y = -radius; y <= radius; y = y + 1.0) {
+        for (float x = -radius; x <= radius; x = x + 1.0) {
+            float d2 = x * x + y * y;
+            if (d2 <= outer2 && d2 >= inner2) {
+                putpixel(cx + x, cy + y, color);
+            }
+        }
+    }
+}
+
+void gc_fb_triangle_fill(vec2 a, vec2 b, vec2 c,
+                         float framebufferWidth, float framebufferHeight,
+                         vec4 color) {
+    float x0 = gc_fb_clamp(min(a.x, min(b.x, c.x)), 0.0, framebufferWidth - 1.0);
+    float x1 = gc_fb_clamp(max(a.x, max(b.x, c.x)), 0.0, framebufferWidth - 1.0);
+    float y0 = gc_fb_clamp(min(a.y, min(b.y, c.y)), 0.0, framebufferHeight - 1.0);
+    float y1 = gc_fb_clamp(max(a.y, max(b.y, c.y)), 0.0, framebufferHeight - 1.0);
+    for (float y = y0; y <= y1; y = y + 1.0) {
+        for (float x = x0; x <= x1; x = x + 1.0) {
+            vec2 p = vec2(x, y);
+            float e1 = gc_fb_edge(a, b, p);
+            float e2 = gc_fb_edge(b, c, p);
+            float e3 = gc_fb_edge(c, a, p);
+            if ((e1 >= 0.0 && e2 >= 0.0 && e3 >= 0.0) ||
+                (e1 <= 0.0 && e2 <= 0.0 && e3 <= 0.0)) {
+                putpixel(x, y, color);
+            }
+        }
+    }
+}
+
+void gc_fb_triangle_outline(vec2 a, vec2 b, vec2 c,
+                            float thickness, vec4 color) {
+    gc_fb_line(a.x, a.y, b.x, b.y, thickness, color);
+    gc_fb_line(b.x, b.y, c.x, c.y, thickness, color);
+    gc_fb_line(c.x, c.y, a.x, a.y, thickness, color);
+}
+
+void gc_fb_rect(float x, float y, float w, float h,
+                float outlineThickness, float framebufferWidth,
+                float framebufferHeight, vec4 fillColor, vec4 outlineColor) {
+    if (outlineThickness > 0.0) {
+        gc_fb_rect_fill(x, y, w, h, framebufferWidth, framebufferHeight,
+                        outlineColor);
+        gc_fb_rect_fill(x + outlineThickness, y + outlineThickness,
+                        w - 2.0 * outlineThickness,
+                        h - 2.0 * outlineThickness,
+                        framebufferWidth, framebufferHeight, fillColor);
+    } else {
+        gc_fb_rect_fill(x, y, w, h, framebufferWidth, framebufferHeight,
+                        fillColor);
+    }
+}
+
+void gc_fb_circle(float cx, float cy, float radius,
+                  float outlineThickness, vec4 fillColor, vec4 outlineColor) {
+    if (outlineThickness > 0.0) {
+        gc_fb_circle_fill(cx, cy, radius, outlineColor);
+        gc_fb_circle_fill(cx, cy, radius - outlineThickness, fillColor);
+    } else {
+        gc_fb_circle_fill(cx, cy, radius, fillColor);
+    }
+}
